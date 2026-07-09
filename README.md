@@ -6,11 +6,14 @@ Plan and scope: [sourcelibrary-v2#3116](https://github.com/Embassy-of-the-Free-M
 
 ## What's here (v1)
 
-- **Home** — continue reading (local history), collections, featured works
+- **Home** — downloaded books, continue reading (local history), collections, featured works
 - **Library** — browse and search the full catalog, book detail pages
-- **Reader** — swipeable facsimile pages with pinch-zoom and a per-page translation/original-text panel
+- **Offline downloads** — per book, choose *translation only* (~1 MB) or *full facsimile* (page images + text); downloaded books read fully offline
+- **Reader** — two modes: swipeable facsimile pages with pinch-zoom + per-page text panel, or a continuous translation-text mode (site typography) for downloaded books
 - **Gallery** — masonry feed of extracted illustrations with a zoomable full-screen viewer
 - **Librarian** — the AI librarian chat, streaming with source cards
+
+Design mirrors sourcelibrary.org: cream/warm-ink palette and Cormorant Garamond + Newsreader type, tokens copied from the site's `globals.css` into `src/constants/theme.ts`.
 
 The app is a pure client of sourcelibrary.org's public APIs — there is no mobile backend and no secret configuration.
 

@@ -15,20 +15,29 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ZoomableImage } from '@/components/zoomable-image';
-import { Colors, Fonts, Spacing } from '@/constants/theme';
+import { Colors, Fonts, MaxContentWidth, Spacing } from '@/constants/theme';
+import { fetchPageText, getBookThumb, getPageImage } from '@/lib/api';
 import {
-  fetchBook,
-  fetchPageText,
-  getBookThumb,
-  getPageImage,
-  type BookPage,
-} from '@/lib/api';
+  fetchBookOfflineFirst,
+  getLocalPageImageUri,
+  type StoredPageText,
+} from '@/lib/downloads';
 import { getRecent, saveRecent } from '@/lib/storage';
 
+interface ReaderPage {
+  n: number; // page_number
+  imageUri?: string; // remote or local file
+  text?: StoredPageText; // present when the book text is downloaded
+}
+
+type ReaderMode = 'facsimile' | 'text';
+
 /**
- * The facsimile reader: horizontal pager of page scans with pinch-zoom.
- * Tapping a page toggles the chrome; the Text button opens the
- * wrapper-stripped translation/OCR for the current page.
+ * The reader. Two modes:
+ *  - facsimile — horizontal pager of page scans, pinch-zoom, per-page text panel
+ *  - text      — continuous scroll of the translation (site-like typography);
+ *                available when the book's text is downloaded
+ * Works fully offline for downloaded books.
  */
 export default function ReaderScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -38,46 +47,80 @@ export default function ReaderScreen() {
   const { width, height } = useWindowDimensions();
 
   const [index, setIndex] = useState(0);
+  const [mode, setMode] = useState<ReaderMode | null>(null);
   const [chromeVisible, setChromeVisible] = useState(true);
-  const [textVisible, setTextVisible] = useState(false);
+  const [panelVisible, setPanelVisible] = useState(false);
   const [initialIndex, setInitialIndex] = useState<number | null>(null);
-  const listRef = useRef<FlatList>(null);
+  const pagerRef = useRef<FlatList>(null);
 
-  const bookQuery = useQuery({
-    queryKey: ['book', id],
-    queryFn: () => fetchBook(id),
+  const query = useQuery({
+    queryKey: ['book-offline', id],
+    queryFn: () => fetchBookOfflineFirst(id),
     enabled: !!id,
   });
-  const book = bookQuery.data;
-  // Pages with negative page_number are deliberately soft-hidden — skip them.
-  const pages = (book?.pages ?? []).filter(p => p.page_number > 0 && getPageImage(p));
+  const book = query.data?.book;
+  const download = query.data?.download;
+  const localText = query.data?.localText;
 
-  // Resume from the saved position once, before first render of the list.
+  // Build the unified page list from whatever we have.
+  const textByN = new Map((localText ?? []).map(t => [t.n, t]));
+  let pages: ReaderPage[] = [];
+  if (book?.pages?.length) {
+    pages = book.pages
+      .filter(p => p.page_number > 0 && getPageImage(p))
+      .map(p => ({
+        n: p.page_number,
+        imageUri:
+          download?.mode === 'full'
+            ? getLocalPageImageUri(id, p.page_number)
+            : getPageImage(p),
+        text: textByN.get(p.page_number),
+      }));
+  } else if (localText?.length) {
+    // Fully offline: reconstruct from the stored text.
+    pages = localText.map(t => ({
+      n: t.n,
+      imageUri: download?.mode === 'full' ? getLocalPageImageUri(id, t.n) : undefined,
+      text: t,
+    }));
+  }
+  const hasImages = pages.some(p => p.imageUri);
+  const hasText = (localText?.length ?? 0) > 0;
+
   useEffect(() => {
     if (!id) return;
     getRecent(id).then(r => setInitialIndex(r ? r.pageIndex : 0));
   }, [id]);
 
-  // Persist position (debounced by page settle).
+  // Pick the initial mode once data is in.
   useEffect(() => {
-    if (!book || pages.length === 0) return;
+    if (mode === null && (hasImages || hasText)) {
+      setMode(hasImages ? 'facsimile' : 'text');
+    }
+  }, [mode, hasImages, hasText]);
+
+  // Persist reading position.
+  useEffect(() => {
+    if (!pages.length || (!book && !download)) return;
     saveRecent({
-      id: book.id,
-      title: book.display_title || book.title,
-      author: book.author,
-      thumb: getBookThumb(book),
+      id,
+      title: book?.display_title || book?.title || download?.title || '',
+      author: book?.author || download?.author,
+      thumb: book ? getBookThumb(book) : undefined,
       pageIndex: index,
       pagesCount: pages.length,
       updatedAt: Date.now(),
     });
-  }, [book, index, pages.length]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [index, pages.length]);
 
-  const currentPage: BookPage | undefined = pages[index];
+  const currentPage = pages[index];
 
-  const textQuery = useQuery({
-    queryKey: ['pageText', id, currentPage?.page_number],
-    queryFn: () => fetchPageText(id, currentPage!.page_number),
-    enabled: !!id && !!currentPage && textVisible,
+  // Online per-page text (only when we don't have a local copy).
+  const onlineTextQuery = useQuery({
+    queryKey: ['pageText', id, currentPage?.n],
+    queryFn: () => fetchPageText(id, currentPage!.n),
+    enabled: !!id && !!currentPage && panelVisible && !currentPage.text,
     staleTime: Infinity,
   });
 
@@ -89,77 +132,143 @@ export default function ReaderScreen() {
     [width, pages.length],
   );
 
-  if (bookQuery.isLoading || initialIndex === null) {
+  if (query.isLoading || initialIndex === null || mode === null) {
+    if (!query.isLoading && !(hasImages || hasText)) {
+      return (
+        <View style={[styles.center, { backgroundColor: colors.background }]}>
+          <Text style={{ color: colors.textSecondary, fontFamily: Fonts.body }}>
+            No readable pages{book ? '' : ' — you may be offline'}.
+          </Text>
+          <Pressable onPress={() => router.back()} style={{ marginTop: 16 }}>
+            <Text style={{ color: colors.accent, fontFamily: Fonts.body }}>Go back</Text>
+          </Pressable>
+        </View>
+      );
+    }
     return (
-      <View style={[styles.center, { backgroundColor: '#000' }]}>
-        <ActivityIndicator color="#C9A45C" />
-      </View>
-    );
-  }
-  if (!book || pages.length === 0) {
-    return (
-      <View style={[styles.center, { backgroundColor: colors.background }]}>
-        <Text style={{ color: colors.textSecondary }}>No readable pages.</Text>
-        <Pressable onPress={() => router.back()} style={{ marginTop: 16 }}>
-          <Text style={{ color: colors.accent }}>Go back</Text>
-        </Pressable>
+      <View style={[styles.center, { backgroundColor: '#1a1612' }]}>
+        <ActivityIndicator color="#c9a86c" />
       </View>
     );
   }
 
-  const clampedInitial = Math.min(initialIndex, pages.length - 1);
-  const pageText = textQuery.data;
+  const clampedInitial = Math.min(initialIndex, Math.max(0, pages.length - 1));
+  const title = book?.display_title || book?.title || download?.title || '';
+  const panelText = currentPage?.text
+    ? { translation: currentPage.text.t, ocr: currentPage.text.o }
+    : onlineTextQuery.data
+      ? { translation: onlineTextQuery.data.translation, ocr: onlineTextQuery.data.ocr }
+      : null;
+
+  const switchMode = (next: ReaderMode) => {
+    setMode(next);
+    setPanelVisible(false);
+  };
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#000' }}>
-      <FlatList
-        ref={listRef}
-        data={pages}
-        horizontal
-        pagingEnabled
-        showsHorizontalScrollIndicator={false}
-        initialScrollIndex={clampedInitial}
-        getItemLayout={(_, i) => ({ length: width, offset: width * i, index: i })}
-        keyExtractor={p => p.id}
-        onMomentumScrollEnd={e => onMomentumEnd(e.nativeEvent.contentOffset.x)}
-        windowSize={5}
-        maxToRenderPerBatch={3}
-        renderItem={({ item }) => (
-          <View style={{ width, height }}>
-            <ZoomableImage
-              uri={getPageImage(item)!}
-              onSingleTap={() => setChromeVisible(v => !v)}
-            />
-          </View>
-        )}
-      />
+    <View style={{ flex: 1, backgroundColor: mode === 'text' ? colors.background : '#000' }}>
+      {mode === 'facsimile' ? (
+        <FlatList
+          ref={pagerRef}
+          data={pages}
+          horizontal
+          pagingEnabled
+          showsHorizontalScrollIndicator={false}
+          initialScrollIndex={clampedInitial}
+          getItemLayout={(_, i) => ({ length: width, offset: width * i, index: i })}
+          keyExtractor={p => String(p.n)}
+          onMomentumScrollEnd={e => onMomentumEnd(e.nativeEvent.contentOffset.x)}
+          windowSize={5}
+          maxToRenderPerBatch={3}
+          renderItem={({ item }) => (
+            <View style={{ width, height }}>
+              <ZoomableImage
+                uri={item.imageUri!}
+                onSingleTap={() => setChromeVisible(v => !v)}
+              />
+            </View>
+          )}
+        />
+      ) : (
+        <FlatList
+          data={pages.filter(p => p.text?.t || p.text?.o)}
+          keyExtractor={p => String(p.n)}
+          initialScrollIndex={undefined}
+          contentContainerStyle={{
+            paddingTop: insets.top + 56,
+            paddingBottom: insets.bottom + 72,
+            paddingHorizontal: Spacing.four,
+            maxWidth: MaxContentWidth,
+            alignSelf: 'center',
+            width: '100%',
+          }}
+          onViewableItemsChanged={undefined}
+          renderItem={({ item }) => (
+            <View style={{ marginBottom: Spacing.five }}>
+              <View style={styles.pageRule}>
+                <View style={[styles.rule, { backgroundColor: colors.border }]} />
+                <Text style={[styles.pageNum, { color: colors.textSecondary, fontFamily: Fonts.body }]}>
+                  {item.n}
+                </Text>
+                <View style={[styles.rule, { backgroundColor: colors.border }]} />
+              </View>
+              <Text style={[styles.textBody, { color: colors.text, fontFamily: Fonts.body }]}>
+                {item.text?.t || item.text?.o}
+              </Text>
+            </View>
+          )}
+        />
+      )}
 
-      {chromeVisible && (
-        <View style={[styles.topBar, { paddingTop: insets.top + 4 }]}>
+      {(chromeVisible || mode === 'text') && (
+        <View
+          style={[
+            styles.topBar,
+            {
+              paddingTop: insets.top + 4,
+              backgroundColor: mode === 'text' ? colors.background : 'rgba(0,0,0,0.55)',
+              borderBottomColor: mode === 'text' ? colors.border : 'transparent',
+              borderBottomWidth: mode === 'text' ? StyleSheet.hairlineWidth : 0,
+            },
+          ]}>
           <Pressable onPress={() => router.back()} hitSlop={12}>
-            <Text style={styles.chromeAction}>Close</Text>
+            <Text style={[styles.chromeAction, mode === 'text' && { color: colors.accent }]}>Close</Text>
           </Pressable>
-          <Text numberOfLines={1} style={[styles.chromeTitle, { fontFamily: Fonts?.serif }]}>
-            {book.display_title || book.title}
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.chromeTitle,
+              { fontFamily: Fonts.serif },
+              mode === 'text' && { color: colors.text },
+            ]}>
+            {title}
           </Text>
-          <View style={{ width: 44 }} />
+          {hasImages && hasText ? (
+            <Pressable onPress={() => switchMode(mode === 'text' ? 'facsimile' : 'text')} hitSlop={12}>
+              <Text style={[styles.chromeAction, mode === 'text' && { color: colors.accent }]}>
+                {mode === 'text' ? 'Scans' : 'Aa'}
+              </Text>
+            </Pressable>
+          ) : (
+            <View style={{ width: 44 }} />
+          )}
         </View>
       )}
 
-      {chromeVisible && (
+      {mode === 'facsimile' && chromeVisible && (
         <View style={[styles.bottomBar, { paddingBottom: insets.bottom + 8 }]}>
           <Text style={styles.pageIndicator}>
             {index + 1} / {pages.length}
           </Text>
           <Pressable
-            onPress={() => setTextVisible(v => !v)}
-            style={[styles.textButton, textVisible && styles.textButtonActive]}>
-            <Text style={styles.chromeAction}>{textVisible ? 'Hide text' : 'Text'}</Text>
+            onPress={() => setPanelVisible(v => !v)}
+            style={[styles.textButton, panelVisible && styles.textButtonActive]}>
+            <Text style={styles.chromeAction}>{panelVisible ? 'Hide text' : 'Text'}</Text>
           </Pressable>
         </View>
       )}
 
-      {textVisible && (
+      {mode === 'facsimile' && panelVisible && (
         <View
           style={[
             styles.textPanel,
@@ -170,20 +279,24 @@ export default function ReaderScreen() {
             },
           ]}>
           <ScrollView contentContainerStyle={{ padding: Spacing.three }}>
-            {textQuery.isLoading ? (
+            {!panelText && onlineTextQuery.isLoading ? (
               <ActivityIndicator color={colors.accent} />
-            ) : pageText?.translation ? (
+            ) : panelText?.translation ? (
               <>
                 <Text style={[styles.textLabel, { color: colors.textSecondary }]}>Translation</Text>
-                <Text style={[styles.textBody, { color: colors.text }]}>{pageText.translation}</Text>
+                <Text style={[styles.textBody, { color: colors.text, fontFamily: Fonts.body }]}>
+                  {panelText.translation}
+                </Text>
               </>
-            ) : pageText?.ocr ? (
+            ) : panelText?.ocr ? (
               <>
                 <Text style={[styles.textLabel, { color: colors.textSecondary }]}>Original text</Text>
-                <Text style={[styles.textBody, { color: colors.text }]}>{pageText.ocr}</Text>
+                <Text style={[styles.textBody, { color: colors.text, fontFamily: Fonts.body }]}>
+                  {panelText.ocr}
+                </Text>
               </>
             ) : (
-              <Text style={{ color: colors.textSecondary }}>
+              <Text style={{ color: colors.textSecondary, fontFamily: Fonts.body }}>
                 No text yet for this page.
               </Text>
             )}
@@ -206,10 +319,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: Spacing.three,
     paddingBottom: 10,
-    backgroundColor: 'rgba(0,0,0,0.55)',
   },
-  chromeTitle: { color: '#EDE7DB', fontSize: 15, flex: 1, textAlign: 'center', marginHorizontal: 8 },
-  chromeAction: { color: '#EDE7DB', fontSize: 15 },
+  chromeTitle: { color: '#e9e1d0', fontSize: 17, flex: 1, textAlign: 'center', marginHorizontal: 8 },
+  chromeAction: { color: '#e9e1d0', fontSize: 15 },
   bottomBar: {
     position: 'absolute',
     bottom: 0,
@@ -222,7 +334,7 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     backgroundColor: 'rgba(0,0,0,0.55)',
   },
-  pageIndicator: { color: '#EDE7DB', fontSize: 14 },
+  pageIndicator: { color: '#e9e1d0', fontSize: 14 },
   textButton: { paddingHorizontal: 12, paddingVertical: 6 },
   textButtonActive: { backgroundColor: 'rgba(255,255,255,0.15)', borderRadius: 6 },
   textPanel: {
@@ -232,5 +344,8 @@ const styles = StyleSheet.create({
     right: 0,
   },
   textLabel: { fontSize: 12, textTransform: 'uppercase', letterSpacing: 1, marginBottom: 8 },
-  textBody: { fontSize: 15, lineHeight: 23 },
+  textBody: { fontSize: 17, lineHeight: 27 },
+  pageRule: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: Spacing.three },
+  rule: { flex: 1, height: StyleSheet.hairlineWidth },
+  pageNum: { fontSize: 12 },
 });

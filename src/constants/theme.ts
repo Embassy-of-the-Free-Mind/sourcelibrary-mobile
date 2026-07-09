@@ -1,59 +1,45 @@
 /**
- * Below are the colors that are used in the app. The colors are defined in the light and dark mode.
- * There are many other ways to style your app. For example, [Nativewind](https://www.nativewind.dev/), [Tamagui](https://tamagui.dev/), [unistyles](https://reactnativeunistyles.vercel.app), etc.
+ * Design tokens mirrored from sourcelibrary.org (src/app/globals.css @theme):
+ * cream/warm paper surfaces, warm ink, gold accent, Cormorant Garamond
+ * headings with Newsreader body. Keep in sync with the website — the app
+ * should feel like the site in your pocket.
  */
-
-import '@/global.css';
 
 import { Platform } from 'react-native';
 
 export const Colors = {
   light: {
-    text: '#1F1B16',
-    background: '#FAF7F0',
-    backgroundElement: '#F0EBE0',
-    backgroundSelected: '#E6DFD0',
-    textSecondary: '#6B6357',
-    accent: '#8A6A2F',
-    border: '#E2DBCC',
+    text: '#1a1612', // --color-dark
+    background: '#fdfcf9', // --color-cream
+    backgroundElement: '#f5f0e8', // --color-warm
+    backgroundSelected: '#e8e4dc',
+    textSecondary: '#6b6560', // --color-muted
+    accent: '#9e7c3c', // --color-accent-gold-dark (readable on cream)
+    accentRust: '#9e4a3a',
+    border: '#e8e4dc', // --color-border-light
   },
   dark: {
-    text: '#EDE7DB',
-    background: '#171411',
-    backgroundElement: '#221E19',
-    backgroundSelected: '#2E2921',
-    textSecondary: '#A89F8F',
-    accent: '#C9A45C',
-    border: '#332D24',
+    text: '#e9e1d0', // --color-cover-title
+    background: '#1a1612',
+    backgroundElement: '#2b2722', // --color-cover-bg
+    backgroundSelected: '#46413a',
+    textSecondary: '#b3a890', // --color-cover-muted
+    accent: '#c9a86c', // --color-accent-gold
+    accentRust: '#b86452',
+    border: '#46413a', // --color-cover-rule
   },
 } as const;
 
 export type ThemeColor = keyof typeof Colors.light & keyof typeof Colors.dark;
 
-export const Fonts = Platform.select({
-  ios: {
-    /** iOS `UIFontDescriptorSystemDesignDefault` */
-    sans: 'system-ui',
-    /** iOS `UIFontDescriptorSystemDesignSerif` */
-    serif: 'ui-serif',
-    /** iOS `UIFontDescriptorSystemDesignRounded` */
-    rounded: 'ui-rounded',
-    /** iOS `UIFontDescriptorSystemDesignMonospaced` */
-    mono: 'ui-monospace',
-  },
-  default: {
-    sans: 'normal',
-    serif: 'serif',
-    rounded: 'normal',
-    mono: 'monospace',
-  },
-  web: {
-    sans: 'var(--font-display)',
-    serif: 'var(--font-serif)',
-    rounded: 'var(--font-rounded)',
-    mono: 'var(--font-mono)',
-  },
-});
+/** Loaded in the root layout via useFonts — same faces as the website. */
+export const Fonts = {
+  serif: 'CormorantGaramond_600SemiBold',
+  serifMedium: 'CormorantGaramond_500Medium',
+  body: 'Newsreader_400Regular',
+  bodyMedium: 'Newsreader_500Medium',
+  sans: Platform.select({ ios: 'system-ui', default: 'normal' }),
+};
 
 export const Spacing = {
   half: 2,

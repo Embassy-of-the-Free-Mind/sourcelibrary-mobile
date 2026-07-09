@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BookCard } from '@/components/book-card';
 import { BottomTabInset, Colors, Fonts, Spacing } from '@/constants/theme';
 import { fetchCollections, fetchLibrary } from '@/lib/api';
+import { getDownloads, getLocalCoverUri, type DownloadedBook } from '@/lib/downloads';
 import { getRecents, type RecentBook } from '@/lib/storage';
 
 export default function HomeScreen() {
@@ -22,10 +23,12 @@ export default function HomeScreen() {
   const colors = Colors[scheme === 'dark' ? 'dark' : 'light'];
   const insets = useSafeAreaInsets();
   const [recents, setRecents] = useState<RecentBook[]>([]);
+  const [downloads, setDownloads] = useState<DownloadedBook[]>([]);
 
   useFocusEffect(
     useCallback(() => {
       getRecents().then(setRecents);
+      getDownloads().then(setDownloads);
     }, []),
   );
 
@@ -51,6 +54,30 @@ export default function HomeScreen() {
       <Text style={[styles.tagline, { color: colors.textSecondary }]}>
         Historical primary sources, readable and citable
       </Text>
+
+      {downloads.length > 0 && (
+        <>
+          <SectionTitle color={colors.text}>On this device</SectionTitle>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.rail}>
+            {downloads.map(d => (
+              <Pressable
+                key={d.id}
+                style={styles.recentCard}
+                onPress={() => router.push({ pathname: '/book/[id]', params: { id: d.id } })}>
+                <View style={[styles.recentCover, { borderColor: colors.border, backgroundColor: colors.backgroundElement }]}>
+                  <Image source={{ uri: getLocalCoverUri(d.id) }} style={{ flex: 1 }} contentFit="cover" />
+                </View>
+                <Text numberOfLines={2} style={[styles.recentTitle, { color: colors.text, fontFamily: Fonts.serif }]}>
+                  {d.title}
+                </Text>
+                <Text style={[styles.recentMeta, { color: colors.textSecondary, fontFamily: Fonts.body }]}>
+                  {d.mode === 'full' ? 'Facsimile + text' : 'Translation'}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </>
+      )}
 
       {recents.length > 0 && (
         <>
